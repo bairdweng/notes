@@ -1,0 +1,8 @@
+# 密码，只在本机，永不提交
+.secret
+# 明文笔记源，永不提交（仓库里只有 public/ 密文）
+source/
+# 杂项
+*.tmp
+.DS_Store
+node_modules/

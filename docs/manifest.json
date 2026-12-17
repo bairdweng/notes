@@ -1,0 +1,8 @@
+{
+  "kdf": {
+    "alg": "PBKDF2-SHA256",
+    "iterations": 250000,
+    "salt": "kRSlXcv0gzIlSTXRZb5ZIw=="
+  },
+  "files": []
+}

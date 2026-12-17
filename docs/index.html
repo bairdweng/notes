@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>笔记</title>
+<style>
+  :root { --bd:#e5e5e5; --mut:#888; --acc:#2b6cb0; --bg:#fafaf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.7 -apple-system,"PingFang SC",system-ui,sans-serif; color:#222; background:var(--bg); }
+  #gate { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:var(--bg); z-index:50; }
+  #gate .box { text-align:center; }
+  #gate input { padding:10px 14px; font-size:16px; border:1px solid var(--bd); border-radius:8px; width:240px; }
+  #gate button { margin-top:12px; padding:10px 18px; font-size:15px; border:0; border-radius:8px; background:var(--acc); color:#fff; cursor:pointer; }
+  #gate .err { color:#c00; font-size:13px; height:18px; margin-top:8px; }
+  #app { display:none; max-width:1000px; margin:0 auto; padding:24px; }
+  #app.on { display:grid; grid-template-columns:220px 1fr; gap:32px; }
+  nav { position:sticky; top:24px; align-self:start; max-height:calc(100vh - 48px); overflow:auto; }
+  nav h2 { font-size:13px; color:var(--mut); text-transform:uppercase; letter-spacing:.05em; margin:20px 0 8px; }
+  nav a { display:block; padding:6px 8px; border-radius:6px; color:#333; text-decoration:none; font-size:14px; }
+  nav a:hover { background:#eee; }
+  nav a.active { background:#e8f0fa; color:var(--acc); font-weight:600; }
+  #search { width:100%; padding:8px 10px; border:1px solid var(--bd); border-radius:8px; font-size:14px; }
+  article { min-width:0; }
+  article h1 { font-size:26px; }
+  article h2 { border-bottom:1px solid var(--bd); padding-bottom:6px; margin-top:32px; }
+  article code { background:#eef0f2; padding:2px 6px; border-radius:4px; font-size:.9em; }
+  article pre { background:#1e1e1e; color:#ddd; padding:14px; border-radius:8px; overflow:auto; }
+  article pre code { background:none; padding:0; }
+  article blockquote { border-left:3px solid var(--bd); margin-left:0; padding-left:14px; color:#555; }
+  article table { border-collapse:collapse; } article th,article td{ border:1px solid var(--bd); padding:6px 10px; }
+  article img { max-width:100%; }
+  .lock { float:right; font-size:12px; color:var(--mut); cursor:pointer; }
+  @media(max-width:760px){ #app.on{ grid-template-columns:1fr; } nav{ position:static; max-height:none; } }
+nav .mhead{display:flex;align-items:center;gap:6px;padding:8px;margin-top:6px;font-weight:600;font-size:14px;color:#333;cursor:pointer;border-radius:6px;user-select:none}
+nav .mhead:hover{background:#eee}
+nav .mhead .caret{width:12px;color:#999;font-size:11px}
+nav .mbody{margin-left:4px}
+nav .dayh{font-size:12px;color:#888;margin:10px 0 4px 6px}
+</style>
+</head>
+<body>
+<div id="gate"><div class="box">
+  <p>输入笔记密码</p>
+  <input id="pwd" type="password" autocomplete="current-password" placeholder="密码">
+  <div><button id="go">解锁</button></div>
+  <div class="err" id="err"></div>
+</div></div>
+
+<div id="app">
+  <nav>
+    <input id="search" placeholder="搜索…">
+    <div id="list"></div>
+  </nav>
+  <article id="view"><p style="color:#888">← 选择一篇笔记</p></article>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const iters = m => m.kdf.iterations;
+let MANIFEST = null, KEY = null;
+const cache = new Map();      // id -> 明文
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+// ---- IndexedDB 存派生出的密钥（CryptoKey 可直接存，无需存密码） ----
+const idb = () => new Promise((res, rej) => {
+  const r = indexedDB.open('notes', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('k');
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function keyGet() { const db = await idb(); return new Promise(res => { const t = db.transaction('k').objectStore('k').get('key'); t.onsuccess = () => res(t.result || null); t.onerror = () => res(null); }); }
+async function keySet(v) { const db = await idb(); return new Promise(res => { const t = db.transaction('k', 'readwrite').objectStore('k').put(v, 'key'); t.onsuccess = () => res(); t.onerror = () => res(); }); }
+async function keyDel() { const db = await idb(); return new Promise(res => { const t = db.transaction('k', 'readwrite').objectStore('k').delete('key'); t.onsuccess = () => res(); t.onerror = () => res(); }); }
+
+const b64u = s => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+
+async function deriveKey(pwd, salt, iterations) {
+  const km = await crypto.subtle.importKey('raw', enc.encode(pwd), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    km, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+async function decryptFile(file) {
+  if (cache.has(file.id)) return cache.get(file.id);
+  const txt = await (await fetch(file.id + '.enc')).text();
+  const pt = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u(file.iv) }, KEY, b64u(txt.trim())));
+  cache.set(file.id, pt); return pt;
+}
+
+async function boot() {
+  MANIFEST = await (await fetch('manifest.json')).json();
+  const saved = await keyGet();
+  if (saved) { KEY = saved; unlock(); }
+  else showGate();
+}
+function showGate() { $('#gate').style.display = 'flex'; $('#app').classList.remove('on'); $('#pwd').focus(); }
+async function unlock() {
+  $('#gate').style.display = 'none'; $('#app').classList.add('on');
+  await renderList();
+  const h = location.hash.slice(1); if (h) open(Number(h));
+}
+
+async function tryUnlock() {
+  const pwd = $('#pwd').value; $('#err').textContent = '';
+  if (!pwd) return;
+  try {
+    const salt = b64u(MANIFEST.kdf.salt);
+    const k = await deriveKey(pwd, salt, iters(MANIFEST));
+    const f = MANIFEST.files[0];
+    // 用第一篇验证密码：GCM 认证失败即密码错
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u(f.iv) }, k, b64u((await (await fetch(f.id + '.enc')).text()).trim()));
+    KEY = k; await keySet(k); unlock();
+  } catch (e) {
+    $('#err').textContent = '密码不对，提示：aj + 数字';
+    $('#pwd').select();
+  }
+}
+
+function fmtMonth(mk) {
+  if (mk === '未归类') return mk;
+  const p = mk.split('-');
+  return p[0] + '年' + Number(p[1]) + '月';
+}
+function fmtDay(d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return d || '未归类';
+  const wd = '日一二三四五六'[new Date(d + 'T00:00:00').getDay()];
+  return d.slice(5) + ' 周' + wd;
+}
+let expanded = null;
+function loadExpanded() {
+  try { return new Set(JSON.parse(localStorage.getItem('notes.expanded') || '[]')); }
+  catch (e) { return new Set(); }
+}
+function saveExpanded() {
+  try { localStorage.setItem('notes.expanded', JSON.stringify([...expanded])); } catch (e) {}
+}
+function renderList(filter = '') {
+  const list = $('#list'); list.innerHTML = '';
+  const f = filter.trim().toLowerCase();
+  const searchMode = !!f;
+  if (!expanded) expanded = loadExpanded();
+  const months = new Map();
+  for (const file of MANIFEST.files) {
+    if (searchMode && !(file.title.toLowerCase().includes(f) || file.path.toLowerCase().includes(f))) continue;
+    const mk = (file.date || '').slice(0, 7) || '未归类';
+    if (!months.has(mk)) months.set(mk, []);
+    months.get(mk).push(file);
+  }
+  const keys = [...months.keys()];
+  if (!searchMode && !expanded.size && keys.length) { expanded.add(keys[0]); saveExpanded(); }
+  for (const [mk, items] of months) {
+    const isOpen = searchMode || expanded.has(mk);
+    const head = document.createElement('div');
+    head.className = 'mhead';
+    head.innerHTML = '<span class="caret">' + (isOpen ? '▾' : '▸') + '</span>';
+    head.appendChild(document.createTextNode(' ' + fmtMonth(mk)));
+    head.onclick = () => {
+      if (searchMode) return;
+      if (expanded.has(mk)) expanded.delete(mk); else expanded.add(mk);
+      saveExpanded(); renderList($('#search').value);
+    };
+    list.appendChild(head);
+    if (!isOpen) continue;
+    const body = document.createElement('div'); body.className = 'mbody';
+    let lastD = '';
+    for (const file of items) {
+      const d = file.date || '未归类';
+      if (d !== lastD) { const h = document.createElement('div'); h.className = 'dayh'; h.textContent = fmtDay(d); body.appendChild(h); lastD = d; }
+      const a = document.createElement('a');
+      a.textContent = file.title; a.href = '#' + file.id; a.dataset.id = file.id;
+      a.onclick = ev => { ev.preventDefault(); open(file.id); };
+      body.appendChild(a);
+    }
+    list.appendChild(body);
+  }
+}
+async function open(id) {
+  const file = MANIFEST.files.find(x => x.id == id); if (!file) return;
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active', a.dataset.id == file.id));
+  const view = $('#view');
+  view.innerHTML = '<p style="color:#888">解密中…</p>';
+  try {
+    const md = await decryptFile(file);
+    view.innerHTML = `<span class="lock" id="lock">锁定</span>` + marked.parse(md);
+    $('#lock').onclick = async () => { await keyDel(); location.reload(); };
+    history.replaceState(null, '', '#' + file.id);
+    if (window.innerWidth < 760) window.scrollTo(0, 0);
+  } catch (e) { view.innerHTML = '<p style="color:#c00">解密失败：密钥失效，点右上角锁定后重输</p>'; }
+}
+
+$('#go').onclick = tryUnlock;
+$('#pwd').addEventListener('keydown', e => { if (e.key === 'Enter') tryUnlock(); });
+$('#search').addEventListener('input', e => renderList(e.target.value));
+boot();
+</script>
+</body>
+</html>
