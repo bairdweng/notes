@@ -83,13 +83,13 @@ async function deriveKey(pwd, salt, iterations) {
 }
 async function decryptFile(file) {
   if (cache.has(file.id)) return cache.get(file.id);
-  const txt = await (await fetch(file.id + '.enc')).text();
+  const txt = await (await fetch(file.id + '.enc', {cache:'no-store'})).text();
   const pt = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u(file.iv) }, KEY, b64u(txt.trim())));
   cache.set(file.id, pt); return pt;
 }
 
 async function boot() {
-  MANIFEST = await (await fetch('manifest.json')).json();
+  MANIFEST = await (await fetch('manifest.json', {cache:'no-store'})).json();
   const saved = await keyGet();
   if (saved) { KEY = saved; unlock(); }
   else showGate();
@@ -109,7 +109,7 @@ async function tryUnlock() {
     const k = await deriveKey(pwd, salt, iters(MANIFEST));
     const f = MANIFEST.files[0];
     // 用第一篇验证密码：GCM 认证失败即密码错
-    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u(f.iv) }, k, b64u((await (await fetch(f.id + '.enc')).text()).trim()));
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u(f.iv) }, k, b64u((await (await fetch(f.id + '.enc', {cache:'no-store'})).text()).trim()));
     KEY = k; await keySet(k); unlock();
   } catch (e) {
     $('#err').textContent = '密码不对，提示：aj + 数字';
