@@ -1,5 +1,5 @@
 // 把 source/ 下的明文笔记加密成 public/ 密文站点。node build.mjs
-import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -45,6 +45,19 @@ function walk(dir) {
 }
 const titleOf = (md, fb) => (md.match(/^#\s+(.+)$/m) || [, fb])[1].trim();
 const dateOf = (md, fb) => (md.match(/(\d{4}-\d{2}-\d{2})/) || [, fb])[1];
+// 笔记里的“时间：HH:MM”，没有就退回文件修改时间，用于同一天内部排序
+const timeOf = (md) => {
+  const m = md.match(/(?:时间|time)\s*[：:]\s*(\d{1,2}:\d{2})/i);
+  return m ? m[1].padStart(5, '0') : '';
+};
+function tsOf(md, date, file) {
+  const hm = timeOf(md);
+  if (date && hm) {
+    const t = new Date(`${date}T${hm}:00`).getTime();
+    if (!Number.isNaN(t)) return t;
+  }
+  try { return statSync(file).mtimeMs; } catch { return 0; }
+}
 function die(msg) { console.error(msg); process.exit(1); }
 
 (async () => {
@@ -63,9 +76,16 @@ function die(msg) { console.error(msg); process.exit(1); }
     const id = createHash('sha1').update(rel).digest('hex').slice(0, 12);
     writeFileSync(join(PUB, id + '.enc'), b64(ct) + '\n');
     const name = rel.split('/').pop().replace(/\.md$/, '');
-    manifest.files.push({ id, path: rel, title: titleOf(md, name), date: dateOf(md, ''), iv: b64(iv) });
+    const date = dateOf(md, '');
+    const ts = tsOf(md, date, f);
+    const hm = timeOf(md) || (ts ? new Date(ts).toTimeString().slice(0, 5) : '');
+    manifest.files.push({ id, path: rel, title: titleOf(md, name), date, time: hm, ts, iv: b64(iv) });
   }
-  manifest.files.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.title.localeCompare(b.title));
+  // 新的在上：先按精确时间戳倒序，同一天内也按时间倒序；无时间戳才退回标题
+  manifest.files.sort((a, b) =>
+    (b.ts || 0) - (a.ts || 0) ||
+    (b.date || '').localeCompare(a.date || '') ||
+    a.title.localeCompare(b.title));
   writeFileSync(join(PUB, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log(`加密 ${files.length} 篇 -> docs/`);
 })();

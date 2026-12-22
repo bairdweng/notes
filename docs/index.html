@@ -37,6 +37,7 @@ nav .mhead:hover{background:#eee}
 nav .mhead .caret{width:12px;color:#999;font-size:11px}
 nav .mbody{margin-left:4px}
 nav .dayh{font-size:12px;color:#888;margin:10px 0 4px 6px}
+nav .t{float:right;font-size:11px;color:#aaa;font-variant-numeric:tabular-nums;margin-left:8px}
 </style>
 </head>
 <body>
@@ -168,6 +169,7 @@ function renderList(filter = '') {
       if (d !== lastD) { const h = document.createElement('div'); h.className = 'dayh'; h.textContent = fmtDay(d); body.appendChild(h); lastD = d; }
       const a = document.createElement('a');
       a.textContent = file.title; a.href = '#' + file.id; a.dataset.id = file.id;
+      if (file.time) { const t = document.createElement('span'); t.className = 't'; t.textContent = file.time; a.appendChild(t); }
       a.onclick = ev => { ev.preventDefault(); open(file.id); };
       body.appendChild(a);
     }

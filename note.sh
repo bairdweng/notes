@@ -8,9 +8,9 @@ need_node() { command -v node >/dev/null 2>&1 || { echo "需要 node 20+"; exit 
 case "$cmd" in
   new)
     title="${2:-}"; [ -z "$title" ] && { echo "用法: ./note.sh new 标题"; exit 1; }
-    d=$(date +%F); dir="source/${d%%-*}"; mkdir -p "$dir"
+    d=$(date +%F); t=$(date +%H:%M); dir="source/${d%%-*}"; mkdir -p "$dir"
     f="$dir/${d}-${title}.md"; [ -e "$f" ] && { echo "已存在: $f"; exit 1; }
-    sed -e "s/{{title}}/${title}/g" -e "s/{{date}}/${d}/g" _template.md > "$f"
+    sed -e "s/{{title}}/${title}/g" -e "s/{{date}}/${d}/g" -e "s/{{time}}/${t}/g" _template.md > "$f"
     echo "已创建: $f"
     ;;
   build)  need_node; node build.mjs ;;
