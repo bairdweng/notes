@@ -184,6 +184,12 @@ async function open(id) {
   try {
     const md = await decryptFile(file);
     view.innerHTML = `<span class="lock" id="lock">锁定</span>` + marked.parse(md);
+    view.querySelectorAll('a[href]').forEach(a => {
+      const href = a.getAttribute('href') || '';
+      if (href.startsWith('#')) return;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    });
     $('#lock').onclick = async () => { await keyDel(); location.reload(); };
     history.replaceState(null, '', '#' + file.id);
     if (window.innerWidth < 760) window.scrollTo(0, 0);
