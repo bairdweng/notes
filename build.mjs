@@ -45,7 +45,7 @@ function walk(dir) {
 }
 const titleOf = (md, fb) => (md.match(/^#\s+(.+)$/m) || [, fb])[1].trim();
 const dateOf = (md, fb) => (md.match(/(\d{4}-\d{2}-\d{2})/) || [, fb])[1];
-// 笔记里的“时间：HH:MM”，没有就退回文件修改时间，用于同一天内部排序
+// 笔记里的“时间：HH:MM”；缺时间时按当天 0 点兜底（不用会被同步刷新的文件修改时间，避免旧文件被顶到顶部）
 const timeOf = (md) => {
   const m = md.match(/(?:时间|time)\s*[：:]\s*(\d{1,2}:\d{2})/i);
   return m ? m[1].padStart(5, '0') : '';
@@ -55,6 +55,10 @@ function tsOf(md, date, file) {
   if (date && hm) {
     const t = new Date(`${date}T${hm}:00`).getTime();
     if (!Number.isNaN(t)) return t;
+  }
+  if (date) {
+    const d = new Date(`${date}T00:00:00`).getTime();
+    if (!Number.isNaN(d)) return d;
   }
   try { return statSync(file).mtimeMs; } catch { return 0; }
 }
